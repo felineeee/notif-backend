@@ -1,0 +1,78 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ChannelType{
+  EMAIL
+  SMS
+  PUSH
+}
+enum LogStatus{
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  CLICKED
+  UNSUBSCRIBED
+}
+
+model ClientApplication{
+  id  String @id @default(uuid())
+  name  String  @unique
+  appKey  String  @unique @map("app_key")
+  appSecret String  @map("app_secret")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("client_applications")
+}
+
+model User{
+  id  String  @id @default(uuid())
+  email String  @unique
+  phone String?
+  createdAt DateTime  @default(now()) @map("created_at")
+  settings  NotificationSetting[]
+  logs  NotificationLog[]
+
+  @@map("users")
+}
+
+model NotificationSetting{
+  id  String  @id @default(uuid())
+  userId String @map("user_id")
+  channel ChannelType
+  isOptedIn Boolean @default(true) @map("is_opted_in")
+
+  user  User  @relation(fields:[userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channel])
+  @@map("notification_settings")
+}
+
+model NotificationLog{
+  id  String @id @default(uuid())
+  userId  String  @map("user_id")
+  channel ChannelType
+  templateId  String  @map("template_id")
+  status  LogStatus @default(QUEUED)
+  errorMessage  String? @map("error_message")
+
+  idempotencyKey String? @unique @map("idempotency_key")
+  sequenceNUmber Int @default(1) @map("sequence_number")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt  @map("updated_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_logs")
+}
