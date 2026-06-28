@@ -7,10 +7,19 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { SendNotificationDto } from './dto/send-notification.dto';
 import { LogStatus } from '@prisma/client';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { TemplatesService } from '../templates/templates.service';
 
 @Injectable()
 export class NotificationsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private templatesService: TemplatesService,
+    @InjectQueue('EMAIL') private emailQueue: Queue,
+    @InjectQueue('SMS') private smsQueue: Queue,
+    @InjectQueue('PUSH') private pushQueue: Queue,
+  ) {}
 
   async processSynchronusNotification(dto: SendNotificationDto) {
     const user = await this.prisma.user.findUnique({
@@ -74,5 +83,72 @@ export class NotificationsService {
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
+  }
+
+  async processAsynchronousNotification(dto: SendNotificationDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: dto.userId },
+      include: {
+        settings: {
+          where: { channel: dto.channel },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new BadRequestException(
+        `Target profile error: User ${dto.userId} not found.`,
+      );
+    }
+
+    const userSettings = user.settings[0];
+    if (userSettings && !userSettings.isOptedIn) {
+      return {
+        success: false,
+        message: `Action suppressed: Recipient has turned off native ${dto.channel} configurations.`,
+      };
+    }
+
+    const log = await this.prisma.notificationLog.create({
+      data: {
+        userId: dto.userId,
+        channel: dto.channel,
+        templateId: dto.templateId,
+        idempotencyKey: dto.idempotencyKey || null,
+        status: LogStatus.QUEUED,
+      },
+    });
+
+    const targetQueue = this.getQueueByChannel(dto.channel);
+    const compiledBody = this.templatesService.compile(
+      dto.templateId,
+      dto.variables,
+    );
+
+    await targetQueue.add(
+      'dispatch-notification',
+      {
+        logId: log.id,
+        userId: dto.userId,
+        templateId: dto.templateId,
+        compiledMessageBody: compiledBody,
+      },
+      { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
+    );
+
+    return {
+      notificationId: log.id,
+      status: 'QUEUED',
+      message: 'Event safely offloaded to decoupled async engine pipeline.',
+    };
+  }
+
+  private getQueueByChannel(channel: string): Queue {
+    if (channel === 'EMAIL') return this.emailQueue;
+    if (channel === 'SMS') return this.smsQueue;
+    if (channel === 'PUSH') return this.pushQueue;
+    throw new BadRequestException(
+      `Unsupported engine channel route: ${channel}`,
+    );
   }
 }
