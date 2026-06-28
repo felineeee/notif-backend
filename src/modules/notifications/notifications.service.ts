@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { SendNotificationDto } from './dto/send-notification.dto';
 import { LogStatus } from '@prisma/client';
+import { LogStateService } from './services/log-state.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { TemplatesService } from '../templates/templates.service';
@@ -16,6 +17,7 @@ export class NotificationsService {
   constructor(
     private prisma: PrismaService,
     private templatesService: TemplatesService,
+    private logStateService: LogStateService,
     @InjectQueue('EMAIL') private emailQueue: Queue,
     @InjectQueue('SMS') private smsQueue: Queue,
     @InjectQueue('PUSH') private pushQueue: Queue,
@@ -143,6 +145,45 @@ export class NotificationsService {
     };
   }
 
+  async updateLogStatus(
+    logId: string,
+    targetStatus: LogStatus,
+    errorMessage?: string,
+  ) {
+    return await this.prisma.$transaction(async (tx) => {
+      const existingLog = await tx.notificationLog.findUnique({
+        where: { id: logId },
+      });
+
+      if (!existingLog) {
+        throw new BadRequestException(
+          `Log sequence mismatch: Log tracing record ${logId} not found.`,
+        );
+      }
+
+      // ERR existingLog possibly null
+      if (
+        !this.logStateService.isValidTransitions(
+          existingLog!.status,
+          targetStatus,
+        )
+      ) {
+        console.warn(
+          `[DLP Engine Boundary] Suppressed an out-of-order update attempt. Target status: '${targetStatus}' is invalid for a log currently marked as '${existingLog!.status}'.`,
+        );
+        return existingLog;
+      }
+
+      return await tx.notificationLog.update({
+        where: { id: logId },
+        data: {
+          status: targetStatus,
+          sequenceNUmber: existingLog!.sequenceNUmber + 1,
+          errorMessage: errorMessage || null,
+        },
+      });
+    });
+  }
   private getQueueByChannel(channel: string): Queue {
     if (channel === 'EMAIL') return this.emailQueue;
     if (channel === 'SMS') return this.smsQueue;

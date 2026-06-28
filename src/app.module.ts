@@ -6,9 +6,27 @@ import { PrismaModule } from './modules/prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { TemplatesModule } from './modules/templates/templates.module';
 import { RateLimiterModule } from './modules/rate-limiter/rate-limiter.module';
+import { BullModule } from '@nestjs/bullmq';
+import { BullBoardModule, ExpressAdapter } from '@bull-board/express';
 
 @Module({
-  imports: [NotificationsModule, PrismaModule, AuthModule, TemplatesModule, RateLimiterModule],
+  imports: [
+    NotificationsModule,
+    PrismaModule,
+    AuthModule,
+    TemplatesModule,
+    RateLimiterModule,
+    BullModule.forRoot({
+      connection: {
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+      },
+    }),
+    BullBoardModule.forRoot({
+      route: '/admin/queues',
+      adapter: ExpressAdapter,
+    }),
+  ],
   controllers: [AppController],
   providers: [AppService],
 })

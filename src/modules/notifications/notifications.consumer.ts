@@ -4,13 +4,17 @@ import { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { LogStatus } from '@prisma/client';
 import { TemplatesService } from '../templates/templates.service';
+import { NotificationsService } from './notifications.service';
 
 @Processor('EMAIL')
 @Injectable()
 export class EmailNotificationConsumer extends WorkerHost {
   private readonly logger = new Logger(EmailNotificationConsumer.name);
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private notificationsService: NotificationsService,
+  ) {
     super();
   }
 
@@ -33,21 +37,18 @@ export class EmailNotificationConsumer extends WorkerHost {
     try {
       await new Promise((resolve) => setTimeout(resolve, 1500));
 
-      await this.prisma.notificationLog.update({
-        where: { id: logId },
-        data: { status: LogStatus.SENT },
-      });
-
+      await this.notificationsService.updateLogStatus(logId, LogStatus.SENT);
       this.logger.log(
         `[Job ${job.id}] Asynchronous background email successfully processed.`,
       );
-
       return { success: true };
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error occurred';
-      this.logger.error(
-        `[Job ${job.id}] Background email job processing execution failed: ${errorMessage}`,
+      await this.notificationsService.updateLogStatus(
+        logId,
+        LogStatus.FAILED,
+        errorMessage,
       );
       throw error;
     }
