@@ -36,6 +36,7 @@ export class SmsNotificationConsumer extends WorkerHost {
         body: compiledMessageBody,
         from: process.env.TWILIO_PHONE_NUMBER || '+15017122661',
         to: recipientPhone || '+1234567890',
+        statusCallback: `http://mydomain.com/v1/webhooks/twilio?logId${logId}`,
       });
 
       this.logger.log(

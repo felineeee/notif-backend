@@ -8,7 +8,7 @@ import { EmailNotificationConsumer } from './notifications.consumer';
 import { LogStateService } from './services/log-state.service';
 import { SmsNotificationConsumer } from './sms.consumer';
 import { PushNotificationConsumer } from './push.consumer';
-
+import { WebhooksController } from './webhooks.controller';
 @Module({
   imports: [
     BullModule.registerQueue(
@@ -29,7 +29,7 @@ import { PushNotificationConsumer } from './push.consumer';
       adapter: BullMQAdapter,
     }),
   ],
-  controllers: [NotificationsController],
+  controllers: [NotificationsController, WebhooksController],
   providers: [
     NotificationsService,
     EmailNotificationConsumer,
