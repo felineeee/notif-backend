@@ -13,6 +13,7 @@ import { NotificationsService } from './notifications.service';
 import { LogStatus } from '@prisma/client';
 import { log } from 'console';
 import { SendGridEventDto } from './dto/email-webohook.dto';
+import { PushInteractionType, PushWebhookDto } from './dto/push-webhook.dto';
 
 @Controller('v1/webhooks')
 export class WebhooksController {
@@ -116,5 +117,29 @@ export class WebhooksController {
         );
       }
     }
+  }
+
+  @Post('push-receipt')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async handlePushDeviceReceipt(@Body() dto: PushWebhookDto) {
+    this.logger.log(
+      `[Push Webhook] Inbound callback trace for Log ${dto.logId}. Event Action: ${dto.interaction}`,
+    );
+
+    let targetStatus: LogStatus;
+
+    if (dto.interaction === PushInteractionType.CLICKED) {
+      targetStatus = LogStatus.CLICKED;
+    } else {
+      targetStatus = LogStatus.DELIVERED;
+    }
+
+    await this.notificationsService.updateLogStatus(dto.logId, targetStatus);
+
+    return {
+      success: true,
+      message: `Telemetry status updated to ${targetStatus} successfully`,
+    };
   }
 }
