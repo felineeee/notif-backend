@@ -6,10 +6,13 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  ValidationPipe,
+  UsePipes,
 } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { LogStatus } from '@prisma/client';
 import { log } from 'console';
+import { SendGridEventDto } from './dto/email-webohook.dto';
 
 @Controller('v1/webhooks')
 export class WebhooksController {
@@ -41,7 +44,7 @@ export class WebhooksController {
       case 'failed':
       case 'undelivered':
         targetStatus = LogStatus.FAILED;
-        errorMessage = `Twilio carrier delivery failure code: ${body.ErrorCode} || 'Unknown'`;
+        errorMessage = `Twilio carrier delivery failure code: ${body.ErrorCode || 'Unknown'}`;
         break;
       case 'sent':
         return { received: true };
@@ -58,5 +61,60 @@ export class WebhooksController {
       errorMessage,
     );
     return { received: true };
+  }
+
+  @Post('sendgrid')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+  async handleSendgridWebhookEvents(@Body() events: SendGridEventDto[]) {
+    this.logger.log(
+      `[Email Webhook] Ingesting micro-batch containing ${events.length} event traces`,
+    );
+
+    for (const batchEvent of events) {
+      const { logId, event, reason } = batchEvent;
+
+      if (!logId) continue;
+
+      let targetStatus: LogStatus;
+      let errorMessage: string | undefined;
+
+      switch (event) {
+        case 'delivered':
+          targetStatus = LogStatus.DELIVERED;
+          break;
+        case 'bounce':
+        case 'dropped':
+          targetStatus = LogStatus.FAILED;
+          errorMessage = `Provider email transmission aborted: ${reason || 'Unknown bounce condition'}`;
+        case 'click':
+          targetStatus = LogStatus.CLICKED;
+          break;
+        case 'open':
+          this.logger.log(
+            `[Email Telemetry] User opened email linked to tracking ID: ${logId}`,
+          );
+          continue;
+        default:
+          this.logger.log(
+            `Ignoring non-terminal state context event: ${event}`,
+          );
+          continue;
+      }
+
+      try {
+        await this.notificationsService.updateLogStatus(
+          logId,
+          targetStatus,
+          errorMessage,
+        );
+      } catch (error) {
+        errorMessage =
+          error instanceof Error ? error.message : 'Unknown error occurred';
+        this.logger.error(
+          `[Webhook Process Error] Failed updating state sequence for log ${logId}: ${errorMessage}`,
+        );
+      }
+    }
   }
 }

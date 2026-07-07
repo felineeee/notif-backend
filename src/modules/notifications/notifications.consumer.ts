@@ -6,7 +6,11 @@ import { LogStatus } from '@prisma/client';
 import { TemplatesService } from '../templates/templates.service';
 import { NotificationsService } from './notifications.service';
 import * as nodemailer from 'nodemailer';
+import * as sgMail from '@sendgrid/mail';
+import * as sgClient from '@sendgrid/client';
 import { errorMonitor } from 'events';
+import { compile, template } from 'handlebars';
+import { log } from 'console';
 
 @Processor('EMAIL')
 @Injectable()
@@ -19,6 +23,8 @@ export class EmailNotificationConsumer extends WorkerHost {
     private notificationsService: NotificationsService,
   ) {
     super();
+
+    // Nodemailer
     this.transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || 'smtp.ethereal.email',
       port: 587,
@@ -28,6 +34,24 @@ export class EmailNotificationConsumer extends WorkerHost {
         pass: process.env.SMTP_PASS || 'mockpassword123',
       },
     });
+
+    // SendGrid
+    const sgApiKey =
+      process.env.SENDGRID_API_KEY || 'SG.mock_development_key_123';
+    const isDevelopment = process.env.NODE_ENV !== 'production';
+
+    if (isDevelopment) {
+      this.logger.log(
+        'SendGrid SDK mapping bound to Local Virtual Sandbox Engine (Port 7000)',
+      );
+
+      sgClient.setApiKey(sgApiKey);
+      sgClient.setDefaultRequest('baseUrl', 'http://localhost:7000');
+
+      sgMail.setClient(sgClient);
+    } else {
+      sgMail.setApiKey(sgApiKey);
+    }
   }
 
   async processMock(
@@ -66,7 +90,7 @@ export class EmailNotificationConsumer extends WorkerHost {
     }
   }
 
-  async process(
+  async processNodeMailer(
     job: Job<{
       logId: string;
       compiledMessageBody: string;
@@ -108,6 +132,39 @@ export class EmailNotificationConsumer extends WorkerHost {
         );
       }
       throw error;
+    }
+  }
+
+  async process(
+    job: Job<{
+      logId: string;
+      templateId: string;
+      recipientEmail?: string;
+      compiledMessageBody: string;
+    }>,
+  ): Promise<any> {
+    const { logId, templateId, recipientEmail, compiledMessageBody } = job.data;
+
+    try {
+      await sgMail.send({
+        to: recipientEmail || 'test-recipient@example.com',
+        from: 'no-reply@notifengine.local',
+        subject: templateId === 'WELCOME_EMAIL' ? 'Welcome!' : 'System Update',
+        html: compiledMessageBody,
+        customArgs: { logId: logId },
+      });
+
+      this.logger.log(
+        `[Job ${job.id}] Sandbox accepted mock message transmission request safely`,
+      );
+      await this.notificationsService.updateLogStatus(logId, LogStatus.SENT);
+      return { success: true };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error occurred';
+      this.logger.error(
+        `[Job ${job.id}] SendGrid transmission encountered error state: ${errorMessage}`,
+      );
     }
   }
 }
