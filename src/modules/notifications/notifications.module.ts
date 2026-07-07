@@ -6,6 +6,8 @@ import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { EmailNotificationConsumer } from './notifications.consumer';
 import { LogStateService } from './services/log-state.service';
+import { SmsNotificationConsumer } from './sms.consumer';
+import { PushNotificationConsumer } from './push.consumer';
 
 @Module({
   imports: [
@@ -28,6 +30,12 @@ import { LogStateService } from './services/log-state.service';
     }),
   ],
   controllers: [NotificationsController],
-  providers: [NotificationsService, EmailNotificationConsumer, LogStateService],
+  providers: [
+    NotificationsService,
+    EmailNotificationConsumer,
+    SmsNotificationConsumer,
+    PushNotificationConsumer,
+    LogStateService,
+  ],
 })
 export class NotificationsModule {}
