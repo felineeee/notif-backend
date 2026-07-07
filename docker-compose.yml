@@ -21,6 +21,14 @@ services:
     volumes:
       - redis_dev_data:/data
 
+  sendgrid-mock:
+    image: ghashange/sendgrid-mock:1.13.0
+    ports:
+      - '7000:3000'
+    environment:
+      - API_KEY=SG.mock_secret_key
+      - EVENT_DELIVERY_URL=http://host.docker.internal/v1/webhooks/sendgrid
+
 volumes:
   pg_dev_data:
   redis_dev_data:

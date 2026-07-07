@@ -6,6 +6,9 @@ import { getMessaging, Message } from 'firebase-admin/messaging';
 import { NotificationsService } from './notifications.service';
 import { LogStatus } from '@prisma/client';
 import { compile } from 'handlebars';
+import * as dotenv from 'dotenv';
+
+dotenv.config();
 
 @Processor('PUSH')
 @Injectable()
@@ -14,16 +17,18 @@ export class PushNotificationConsumer extends WorkerHost {
   constructor(private notificationService: NotificationsService) {
     super();
 
+    const key = Buffer.from(
+      process.env.FIREBASE_PRIVATE_KEY_B64 || '',
+      'base64',
+    ).toString('utf-8');
+
     if (admin.getApps.length === 0) {
       admin.initializeApp({
         credential: admin.cert({
           projectId: process.env.FIREBASE_PROJECT_ID || 'mock-firebase-project',
           clientEmail:
             process.env.FIREBASE_CLIENT_EMAIL || 'mock-client@firebase.local',
-          privateKey: (process.env.FIREBASE_PRIVATE_KEY || 'mock-key').replace(
-            /\\n/g,
-            '\n',
-          ),
+          privateKey: key,
         }),
       });
     }

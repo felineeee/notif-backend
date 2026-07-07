@@ -7,7 +7,8 @@ import { AuthModule } from './modules/auth/auth.module';
 import { TemplatesModule } from './modules/templates/templates.module';
 import { RateLimiterModule } from './modules/rate-limiter/rate-limiter.module';
 import { BullModule } from '@nestjs/bullmq';
-import { BullBoardModule, ExpressAdapter } from '@bull-board/express';
+import { ExpressAdapter } from '@bull-board/express';
+import { BullBoardModule } from '@bull-board/nestjs';
 
 @Module({
   imports: [

@@ -14,15 +14,16 @@ import { TemplatesService } from '../templates/templates.service';
 
 @Injectable()
 export class NotificationsService {
+  private readonly PRIORITY_MAP: Record<string, number> = {
+    MFA_CODE: 1,
+    PASSWORD_RESET: 2,
+    WELCOME_EMAIL: 10,
+  };
+
   constructor(
     private prisma: PrismaService,
     private templatesService: TemplatesService,
     private logStateService: LogStateService,
-    private readonly PRIORITY_MAP: Record<string, number> = {
-      MFA_CODE: 1,
-      PASSWORD_RESET: 2,
-      WELCOME_EMAIL: 10,
-    },
     @InjectQueue('EMAIL') private emailQueue: Queue,
     @InjectQueue('SMS') private smsQueue: Queue,
     @InjectQueue('PUSH') private pushQueue: Queue,

@@ -6,8 +6,8 @@ import { LogStatus } from '@prisma/client';
 import { TemplatesService } from '../templates/templates.service';
 import { NotificationsService } from './notifications.service';
 import * as nodemailer from 'nodemailer';
-import * as sgMail from '@sendgrid/mail';
-import * as sgClient from '@sendgrid/client';
+import sgMail from '@sendgrid/mail';
+import sgClient from '@sendgrid/client';
 import { errorMonitor } from 'events';
 import { compile, template } from 'handlebars';
 import { log } from 'console';
@@ -40,17 +40,15 @@ export class EmailNotificationConsumer extends WorkerHost {
       process.env.SENDGRID_API_KEY || 'SG.mock_development_key_123';
     const isDevelopment = process.env.NODE_ENV !== 'production';
 
+    sgMail.setApiKey(sgApiKey);
+
     if (isDevelopment) {
       this.logger.log(
         'SendGrid SDK mapping bound to Local Virtual Sandbox Engine (Port 7000)',
       );
 
-      sgClient.setApiKey(sgApiKey);
       sgClient.setDefaultRequest('baseUrl', 'http://localhost:7000');
-
       sgMail.setClient(sgClient);
-    } else {
-      sgMail.setApiKey(sgApiKey);
     }
   }
 
