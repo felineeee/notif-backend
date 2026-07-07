@@ -18,6 +18,11 @@ export class NotificationsService {
     private prisma: PrismaService,
     private templatesService: TemplatesService,
     private logStateService: LogStateService,
+    private readonly PRIORITY_MAP: Record<string, number> = {
+      MFA_CODE: 1,
+      PASSWORD_RESET: 2,
+      WELCOME_EMAIL: 10,
+    },
     @InjectQueue('EMAIL') private emailQueue: Queue,
     @InjectQueue('SMS') private smsQueue: Queue,
     @InjectQueue('PUSH') private pushQueue: Queue,
@@ -122,6 +127,7 @@ export class NotificationsService {
     });
 
     const targetQueue = this.getQueueByChannel(dto.channel);
+    const assignedPriority = this.PRIORITY_MAP[dto.templateId] || 5;
     const compiledBody = this.templatesService.compile(
       dto.templateId,
       dto.variables,
@@ -135,7 +141,11 @@ export class NotificationsService {
         templateId: dto.templateId,
         compiledMessageBody: compiledBody,
       },
-      { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
+      {
+        priority: assignedPriority,
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 2000 },
+      },
     );
 
     return {

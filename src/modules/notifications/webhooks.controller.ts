@@ -8,12 +8,14 @@ import {
   Logger,
   ValidationPipe,
   UsePipes,
+  UseGuards,
 } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { LogStatus } from '@prisma/client';
 import { log } from 'console';
 import { SendGridEventDto } from './dto/email-webohook.dto';
 import { PushInteractionType, PushWebhookDto } from './dto/push-webhook.dto';
+import { TwilioWebhookGuard } from './guards/twilio-webhook.guard';
 
 @Controller('v1/webhooks')
 export class WebhooksController {
@@ -21,6 +23,7 @@ export class WebhooksController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Post('twilio')
+  @UseGuards(TwilioWebhookGuard)
   @HttpCode(HttpStatus.OK)
   async handleTwilioDlr(@Query('logId') logId: string, @Body() body: any) {
     const twilioStatus = body.SmsStatus;
