@@ -19,6 +19,6 @@ export class NotificationsController {
 
   @Post()
   async send(@Body() dto: SendNotificationDto) {
-    return await this.notificationsService.processSynchronusNotification(dto);
+    return await this.notificationsService.processAsynchronousNotification(dto);
   }
 }
