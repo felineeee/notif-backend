@@ -22,7 +22,7 @@ describe('TemplatesService (Handlebar Engine)', () => {
       const mockVariables = { name: 'V', company: 'Arasaka' };
       const compiledString = service.compile('WELCOME_EMAIL', mockVariables);
 
-      expect(compiledString).toContain('Alex');
+      expect(compiledString).toContain('V');
       expect(typeof compiledString).toBe('string');
     });
 

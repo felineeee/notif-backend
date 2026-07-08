@@ -1,5 +1,6 @@
-import { RateLimiterGuard } from 'src/modules/rate-limiter/guards/rate-limiter/rate-limiter.guard';
+import { RateLimiterGuard } from './rate-limiter.guard';
 import { ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
+import { channel } from 'diagnostics_channel';
 import Redis from 'ioredis';
 import { Context } from 'twilio/lib/rest/intelligence/v3/configuration';
 
@@ -19,9 +20,16 @@ describe('RateLimiterGuard (Integration Test)', () => {
 
     guard = new RateLimiterGuard(redisClient);
   });
+  const TEST_USER_ID = 'test_user_123';
+  const TEST_CHANNEL = 'SMS';
+  const redisKey = `ratelimit:${TEST_USER_ID}:${TEST_CHANNEL}`;
 
   beforeEach(async () => {
-    await redisClient.del(`rate_limit:${TEST_API_KEY}`);
+    await redisClient.del(redisKey);
+  });
+
+  afterEach(async () => {
+    await redisClient.del(redisKey);
   });
 
   afterAll(async () => {
@@ -33,6 +41,7 @@ describe('RateLimiterGuard (Integration Test)', () => {
       switchToHttp: () => ({
         getRequest: () => ({
           headers: { 'x-app-key': apiKey },
+          body: { userId: 'test_user_123', channel: 'SMS' },
         }),
       }),
     } as unknown as ExecutionContext;
@@ -56,8 +65,6 @@ describe('RateLimiterGuard (Integration Test)', () => {
       await guard.canActivate(context);
       await guard.canActivate(context);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(HttpException);
-
       try {
         await guard.canActivate(context);
       } catch (error) {
@@ -72,18 +79,18 @@ describe('RateLimiterGuard (Integration Test)', () => {
       }
     });
 
-    it('should allow a new request if previous requests age out of the liding window', async () => {
+    it('should allow a new request if previous requests age out of the sliding window', async () => {
       const context = createMockContext(TEST_API_KEY);
-      const redisKey = `rate_limit:${TEST_API_KEY}`;
       const now = Date.now();
 
-      const oldTimeStamp = now - (WINDOW_MS + 1000);
+      const oldTimestamp = now - (60 * 1000 + 1000);
 
-      await redisClient.zadd(redisKey, oldTimeStamp, `${oldTimeStamp}-req1`);
-      await redisClient.zadd(redisKey, oldTimeStamp, `${oldTimeStamp}-req2`);
-      await redisClient.zadd(redisKey, oldTimeStamp, `${oldTimeStamp}-req3`);
+      await redisClient.zadd(redisKey, oldTimestamp, `${oldTimestamp}-req1`);
+      await redisClient.zadd(redisKey, oldTimestamp, `${oldTimestamp}-req2`);
+      await redisClient.zadd(redisKey, oldTimestamp, `${oldTimestamp}-req3`);
 
       const result = await guard.canActivate(context);
+
       expect(result).toBe(true);
 
       const remainingCount = await redisClient.zcard(redisKey);

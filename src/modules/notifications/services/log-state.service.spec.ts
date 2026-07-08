@@ -17,14 +17,13 @@ describe('LogStateService (Finite State Machine)', () => {
   });
 
   describe('isValidTransition() Matrix', () => {
-    (it('should allow valid forward progression (QUEUED -> SENT'),
-      () => {
-        const isValid = service.isValidTransitions(
-          LogStatus.QUEUED,
-          LogStatus.SENT,
-        );
-        expect(isValid).toBe(true);
-      });
+    it('should allow valid forward progression (QUEUED -> SENT)', () => {
+      const isValid = service.isValidTransitions(
+        LogStatus.QUEUED,
+        LogStatus.SENT,
+      );
+      expect(isValid).toBe(true);
+    });
 
     it('should allow valid failure paths (SENT ──► FAILED)', () => {
       const isValid = service.isValidTransitions(

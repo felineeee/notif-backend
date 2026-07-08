@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import Redis from 'ioredis';
+import { error } from 'console';
 
 @Injectable()
 export class RateLimiterGuard implements CanActivate {
@@ -15,22 +16,22 @@ export class RateLimiterGuard implements CanActivate {
   private readonly MAX_REQUESTS_PER_WINDOW = 3;
 
   constructor(testRedisClient?: Redis) {
-    this.redisClient = new Redis({
-      host: process.env.REDIS_HOST || 'localhost',
-      port: parseInt(process.env.REDIS_PORT || '6379', 10),
-    });
+    this.redisClient =
+      testRedisClient ??
+      new Redis({
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+      });
   }
 
-  canActivate(
-    context: ExecutionContext,
-  ): boolean | Promise<boolean> | Observable<boolean> {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const { userId, channel } = request.body;
 
     if (!userId || !channel) return true;
 
     const currentTimeStamp = Date.now();
-    const redisKey = `ratelimit: ${userId}:${channel}`;
+    const redisKey = `ratelimit:${userId}:${channel}`;
     const windowStartTimeStamp =
       currentTimeStamp - this.WINDOW_SIZE_IN_SECONDS * 1000;
 
@@ -41,8 +42,23 @@ export class RateLimiterGuard implements CanActivate {
     pipeline.zadd(redisKey, currentTimeStamp, currentTimeStamp.toString());
     pipeline.expire(redisKey, this.WINDOW_SIZE_IN_SECONDS);
 
-    const responses = pipeline.exec();
-    const totalRequestsInWindow = responses[1][1] as number;
+    const responses = await pipeline.exec();
+
+    if (!responses) {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+          error: 'Service Unavailable',
+          message: 'Rate limiter is temporarily unavailable, please retry.',
+        },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    const [zcardError, zcardResult] = responses[1];
+    if (zcardError) {
+      throw zcardError;
+    }
+    const totalRequestsInWindow = zcardResult as number;
 
     if (totalRequestsInWindow >= this.MAX_REQUESTS_PER_WINDOW) {
       throw new HttpException(
