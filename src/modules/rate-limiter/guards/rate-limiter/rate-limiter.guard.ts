@@ -14,7 +14,7 @@ export class RateLimiterGuard implements CanActivate {
   private readonly WINDOW_SIZE_IN_SECONDS = 60;
   private readonly MAX_REQUESTS_PER_WINDOW = 3;
 
-  constructor() {
+  constructor(testRedisClient?: Redis) {
     this.redisClient = new Redis({
       host: process.env.REDIS_HOST || 'localhost',
       port: parseInt(process.env.REDIS_PORT || '6379', 10),
