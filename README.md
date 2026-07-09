@@ -1,98 +1,143 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Distributed Multi-Channel Notification Gateway
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+## Premliminary
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Exploratory and educational take on highly scalable, multi-channel backend notification microservice built with **NestJS**. It is designed to abstract the complexity of third-party delivery providers (SendGrid, Twilio, Firebase) and provide a unified, secure, and asynchronous API for internal services to trigger communications.
 
-## Description
+Instead of processing network requests synchronously, this gateway ingests requests, securely validates them, guarantees idempotency, and offloads processing to **Redis/BullMQ** background workers to ensure zero dropped messages and high availability.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Architectural Goals
 
-## Project setup
+When designing this system, I prioritized reliability and security over simple CRUD patterns:
 
-```bash
-$ npm install
-```
+- **Decoupling & Asynchrony:** API requests must resolve in milliseconds. All third-party network calls are offloaded to isolated background queue consumers.
+- **Fault Tolerance:** If a third-party provider goes down, the message should not be lost. It must fail safely and be retry-able.
+- **Idempotent Execution:** Network blips shouldn't result in a user getting spammed with 5 identical emails. The system must recognize and safely intercept duplicate requests.
+- **Cryptographic Security:** Both inbound requests and third-party webhooks must be strictly validated using cryptographic signatures and timing-safe comparisons.
 
-## Compile and run the project
+## Key Features
 
-```bash
-# development
-$ npm run start
+- **Multi-Channel Delivery:** Unified pipeline routing for Email (SendGrid), SMS (Twilio), and Push Notifications (Firebase).
+- **Idempotency Engine:** A custom NestJS Interceptor backed by Redis that caches request signatures to automatically intercept duplicate network requests.
+- **Sliding-Window Rate Limiting:** A custom NestJS Guard utilizing Redis Sorted Sets (`ZADD`, `ZREMRANGEBYSCORE`) to prevent API abuse with millisecond precision.
+- **Finite State Machine (FSM):** Strict mathematical validation for notification lifecycles (`QUEUED` ➔ `SENT` ➔ `DELIVERED`), preventing illegal state regressions.
+- **Dynamic Template Engine:** Built-in Handlebars compiler to securely inject user variables into notification payloads before dispatch.
+- **Secure Webhook Ingestion:** Custom security guards that parse incoming payloads and validate cryptographic signatures from external providers (e.g., `x-twilio-signature`).
+- **Rigorously Tested:** Comprehensive Testing Pyramid including mocked Unit tests, Redis integration tests, and Supertest End-to-End (E2E) suites.
 
-# watch mode
-$ npm run start:dev
+## Tech Stack
 
-# production mode
-$ npm run start:prod
-```
+| Technology                  | Role in Project                                   |
+| :-------------------------- | :------------------------------------------------ |
+| NestJs (Node.js/Express)    | Framework                                         |
+| Typescript                  | Language                                          |
+| PostgreSQL (via Prisma ORM) | Database                                          |
+| Redis & BullMQ              | Message Broker/Cache                              |
+| Jest & Supertest            | Testing                                           |
+| Docker & Docker Compose     | local PostgreSQL, Redis, 3rd Party mock container |
 
-## Run tests
+## System Architecture & API Endpoints
 
-```bash
-# unit tests
-$ npm run test
+### The Data Flow
 
-# e2e tests
-$ npm run test:e2e
+1.  **Ingestion:** Client hits `/v1/notifications` with an API key, Idempotency key, and payload.
+2.  **Validation:** DTOs, API Key Guards, and Rate Limiters validate the request.
+3.  **Persistence:** The request is saved to PostgreSQL in a `QUEUED` state.
+4.  **Broker:** The job is pushed to the BullMQ Redis Queue.
+5.  **Consumption:** The specific worker (Email, SMS, or Push) picks up the job, compiles the Handlebars template, and dispatches it via the SDK.
+6.  **Webhooks:** Providers send delivery receipts back to `/v1/webhooks/*` which updates the database via the Finite State Machine.
 
-# test coverage
-$ npm run test:cov
-```
+| Method | Endpoint                | Description                                                          |
+| :----- | :---------------------- | :------------------------------------------------------------------- |
+| `POST` | `/v1/notifications`     | Ingests a new notification. Requires `x-app-key` and `x-app-secret`. |
+| `POST` | `/v1/webhooks/twilio`   | Twilio delivery receipt webhook. Requires cryptographic signature.   |
+| `POST` | `/v1/webhooks/sendgrid` | SendGrid delivery receipt webhook.                                   |
+| `POST` | `/v1/webhooks/push`     | Mobile app push receipt webhook.                                     |
 
-## Deployment
+## Local Setup & Installation
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+**Prequisites**: You must have Node.js (v18+) and Docker installed on your machine.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### 1. Clone and Install
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+git clone git@github.com:felineeee/notif-backend.git
+cd notif-backend
+npm install
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+### 2. Environment Configuration
 
-## Resources
+Configure the `docker-compose.yml` as you like, notable mention was the `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB`. You might also want to configure the volumes.
 
-Check out a few resources that may come in handy when working with NestJS:
+Configure the `.env` file in the root directory, match and paste the connection string to the template as such:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```
+PORT=3000
+DATABASE_URL="postgresql://c_log:supersecretpassword@localhost:5432/notification_db_dev"
 
-## Support
+APP_KEY = some_key_123
+APP_SECRET = super_secret_password_abc
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+REDIS_HOST="localhost"
+REDIS_PORT=6379
 
-## Stay in touch
+TWILIO_ACCOUNT_SID="ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+TWILIO_AUTH_TOKEN="your_test_token"
+TWILIO_PHONE_NUMBER="+15017122661"
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+FIREBASE_PROJECT_ID="mock-project"
+FIREBASE_CLIENT_EMAIL="mock@mock.com"
+FIREBASE_PRIVATE_KEY_B64=LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JSUV2Z0lCQURBTkJna3Foa2lHOXcwQkFRRUZBQVNDQktnd2dnU2tBZ0VBQW9JQkFRQ3V5MWZqK09RUUFZSUsKUGVBTlZDMENoSHoxWVFnWjNkRGNVUGJna0c4bFpqL0ZXUXV4RTF3Vjg5TDV6WG04T2IwOEdVdmQ5UFU3WDU2VwozSFY3MkRtbEsrVHhuWTBKUzd2SFA1aXhFOWczbTRDM1ROTlZ4dk40eUJQQW1wKys3aHRRS1ExdDJ4bEFEaGIvCkp3M1VxMnhPT2FKYTlYT0JTM3VuVzlIaXIzRHBwTDgrd09peWVnRHdjTm5ZaXhmVGUvdEx3Y2N3TXR0ak9sdFkKTE1LVmdQNTNRbzVhSTJUc0dVcWI3dEdlVWp5dW15bWdJbGJxamdTZ3BpTjQvZHNjYkVjTGZiKzZ3MmJmYU9oVgoyVE4xN2tMckNNMWdiRzIzZ1kzaS9oOEJqQURkQ3pWNUNTMmZlNGVWS2N3WmdzbHVncE9QTmRzOFRZSVF5ZndrCmFObkJybHIzQWdNQkFBRUNnZ0VBSUczcmxZazB6dDlvdi91dzJPZzRIWkoxR0pWekNsR0VFWXdYOFp2NmN3YmcKWi8zWVZIY1NDNlNjRE9xWlhsbWNDVTFzTFBib2xLWnQ1dkZwL3Bza1BzZkJCeTdDM3VtbEloZGpmZDcvcTNsMwpUUXE4M3RvMWk4QWJJZzNOKzM5em85Q3FCQ3ExS1pRem9nMGQzTW9kSXZwQWEvM0QrMFlFNEEwQ0NMdWlDRWJRClk4MU05QjhCMWtGY21PMnBabHE2VkhyREw0dnQ0UFpNWXUzTkJTVTQwWFVNUXZkQk9tVkR2eElaNW1SM3NGbVAKSjZHdUw5NU5yOThsbysrbFRMbkdqdmNjUm1lUk1YalA5cFlLSC8wb0VjSS9icStlc0xxdW5xS0o5UUx1MXJGdApReFpqckU5dm1yM0xHaU9wOE4wQ215ZEJXUDVoT2NVelRSUjFUMU5JS1FLQmdRRHhVS2NubjQ2Mml4VWZNYTd1CkNLdUZBMXZib0REWk5XNThOTllFem1UWDdrWG1KdU1CTEcwbEN1bm9IU2gxZk9IWlVRZmRPdXdmNUphaWhGWDEKUTBGUmpyVUx3aTExYnZOWUtINStNTHBiSzh2S05YYnlEd25MSERJZ29VS3RxcmtZeUs2OFd5N2pVS2hHa1JvLwpURVkzeVR2S01vRjRVVDhrU1BOb05MME9qUUtCZ1FDNWJtUXZ2M0I3UEl6LzJmUVlXK0JOTTQxbmRnRFhjTm5OClltbnNSRllTWkpEU2o3QzdUTlRpU20xWHBveEtMV0duWFdHNkpKbWc1TTNqTnZNMFQyTHZ2cnUxR04ySlV4djkKSUFiZ0xiTTlwbzVSL3lvc2wzS3pVT09hckJBNmpMNWY0akpCTkx6bnc1K3lJSjJDdTRpYmhjT1JPNmpVbi9rUApzQUh6d1ZzQWt3S0JnR1Zhb0xwdHM3MUw4VlVtd3ZoTFArOGdHQWJJNDN0M2k2NHphdWlkMzVFcURNVzc4NEJjCnJvTHVjSXdESXlrbGlKNkVBQytWUGZPdlNPMTljN1VOeUhOKzR0L0xjTmh2LzFrNXVOYzdsQ29TM1FkVEtXQkYKbkxGb2FFMTRMYzlQYzJyTGIwakJhNUlpSUd0ektua0hpajZJRU1xK0o4N25JUVFXZDlWK3dTRkpBb0dCQUo4RQpETVJwamtNUWZQWFhhWjBPQlA4UGEzN0MwaHZ1dWNpSVViOThKcmVsS0JCNWlweEVXZmNvempXeExITmNFWGRkCi9EV050M1VqWVhBdEtraThuMkpyRlR0SzlJZ1VEbGQyaEk3d2dkb25uN3F2Yi9KSGVlUk9STERhUnh4K242OUkKSWNLTFFFZ2NHVEcvQ0hRWThDQTJpS3hlRmYwb3BvUU9jczRmRFRRakFvR0JBS2V6dXJtOVlSME9rb2hJTlNvNApybXV6SXl2K1hJYUUrRE0reUFINTNETXc1UlBEOWlLbDVEN1NrRGVWTUJDR2wxUzN4UThrUnVJMjhKdUVES2kzCjhhNmtUaktCMUkyamNhZHhBcEVRUjBpQmNYVG9KdGJBSHFxczV1NEpYMEtJSENUR3JsQlpmNmlkNkZnVnZ4K0MKQ1Fpd2h6amlTc1FZYUpPdWNEZUVYdDVLCi0tLS0tRU5EIFBSSVZBVEUgS0VZLS0tLS0K
 
-## License
+SENDGRID_API_KEY="SG.mock_development_key_123"
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+TWILIO_ACCOUNT_SID="ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+TWILIO_AUTH_TOKEN="your_test_token"
+TWILIO_PHONE_NUMBER="your_test_token"
+```
+
+or you can simply just copy the `.env.example` to the `.env`
+
+```
+# On root directory
+cp .env.example .env
+```
+
+### 3. Boot the Database and Sync Schema
+
+```
+# Start the PostgreSQL containers
+docker compose up -d
+
+# Push the schema to the database
+npx prisma generate dev --name init
+```
+
+### 4. Start the Application
+
+```
+npm run start:dev
+```
+
+### 5. Unit and Integration Tests
+
+```
+# Run all standard specs
+npm run test
+
+# Run specific test layer
+npm run test --rate-limiter
+```
+
+### 6. End-to-End (E2E) Test Suite
+
+```
+npm run test:e2e
+```
+
+## Roadmap and Planned Upgrades
+
+- **Canonical Data Model (CDM) Refactor:** Abstracting provider-specific webhook payloads (Twilio, SendGrid) into a single, unified DTO format to clean up controller logic.
+- **Dead Letter Queues (DLQ):** Implementing an automated retry and DLQ architecture for messages that fail delivery after 3 attempts.
+- **Notification Preferences:** Adding a user-preference table to respect opt-outs and channel preferences dynamically at the routing level.
